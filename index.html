@@ -1314,7 +1314,7 @@ function saveSession(){
   const fn = (sessionData.meta.docName || 'minutes-pro-session') + '.json';
   a.download = fn;
   a.click();
-  autosaveNow(sessionData); // keep autosave in sync
+  autosaveNow(); // keep autosave in sync
   showToast('Session saved as ' + fn);
 }
 
@@ -1585,10 +1585,19 @@ async function exportDocx(){
 }
 
 // ══════════════════════════════════════════════════════════════
-// AUTOSAVE — localStorage, single slot, 60s interval
+// AUTOSAVE — localStorage, one slot per open page, 60s interval
+// Each page load writes only to its own slot, so a new page or a second
+// tab can never overwrite a meeting that was saved earlier.
 // ══════════════════════════════════════════════════════════════
-const AUTOSAVE_KEY = 'minutespro_autosave';
+const AUTOSAVE_KEY = 'minutespro_autosave'; // the old single slot: still read, never written
+const AUTOSAVE_PREFIX = AUTOSAVE_KEY + ':';
+let autosaveSlot = newAutosaveSlot();
 let autosaveTimer = null;
+let savedSlots = []; // keys offered in the restore banner
+
+function newAutosaveSlot(){
+  return AUTOSAVE_PREFIX + Date.now().toString(36) + Math.random().toString(36).slice(2,8);
+}
 
 function getSessionSnapshot(){
   return {
@@ -1608,16 +1617,40 @@ function getSessionSnapshot(){
   };
 }
 
-function autosaveNow(snapshot){
+// The filename is left out because the app fills it in by itself.
+function sessionHasContent(d){
+  const m = d?.meta || {};
+  return !!(m.title || m.meetingNo || m.date || m.time || m.venue || m.initials ||
+    d?.present?.length || d?.absent?.length || d?.cats?.length);
+}
+
+// Returns false only when there was something to save and it could not be saved.
+function autosaveNow(){
+  const data = getSessionSnapshot();
+  if(!sessionHasContent(data)) return true; // never save a blank page
   try {
-    const data = snapshot || getSessionSnapshot();
-    localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(data));
-    const ind = document.getElementById('autosaveInd');
-    if(ind){
-      const t = new Date();
-      ind.textContent = `Autosaved ${t.getHours().toString().padStart(2,'0')}:${t.getMinutes().toString().padStart(2,'0')}`;
-    }
-  } catch(e){ /* storage full or unavailable */ }
+    localStorage.setItem(autosaveSlot, JSON.stringify(data));
+    showAutosaveState(true);
+    return true;
+  } catch(e){
+    showAutosaveState(false);
+    return false;
+  }
+}
+
+function showAutosaveState(ok){
+  const ind = document.getElementById('autosaveInd');
+  if(!ind) return;
+  if(ok){
+    const t = new Date();
+    ind.removeAttribute('role');
+    ind.style.color = '';
+    ind.textContent = `Autosaved ${t.getHours().toString().padStart(2,'0')}:${t.getMinutes().toString().padStart(2,'0')}`;
+  } else if(ind.getAttribute('role') !== 'alert'){
+    ind.setAttribute('role','alert');
+    ind.style.color = 'var(--red)';
+    ind.textContent = '⚠ Autosave failed. Use Save JSON to keep your work.';
+  }
 }
 
 function startAutosave(){
@@ -1626,57 +1659,83 @@ function startAutosave(){
   window.addEventListener('beforeunload', ()=>autosaveNow());
 }
 
+function readSlot(key){
+  try { return JSON.parse(localStorage.getItem(key)); } catch(e){ return null; }
+}
+
+// Lists every saved session except this page's own, newest first
 function checkAutosaveRestore(){
+  const banner = document.getElementById('restoreBanner');
+  let found = [];
   try {
-    const raw = localStorage.getItem(AUTOSAVE_KEY);
-    if(!raw) return;
-    const saved = JSON.parse(raw);
-    // Only offer restore if there's actual content
-    const hasContent = saved.cats?.length > 0 || saved.meta?.title;
-    if(!hasContent) return;
+    found = Object.keys(localStorage)
+      .filter(k => k === AUTOSAVE_KEY || (k.startsWith(AUTOSAVE_PREFIX) && k !== autosaveSlot))
+      .map(key => ({key, saved: readSlot(key)}))
+      .filter(x => sessionHasContent(x.saved))
+      .sort((a,b) => String(b.saved._savedAt||'').localeCompare(String(a.saved._savedAt||'')));
+  } catch(e){ /* storage unavailable */ }
+  savedSlots = found.map(x => x.key);
+  banner.innerHTML = found.map(({saved}, i) => {
     const savedAt = saved._savedAt ? new Date(saved._savedAt) : null;
     const timeStr = savedAt
       ? savedAt.toLocaleDateString('en-GB',{day:'numeric',month:'short'}) + ' at ' +
         savedAt.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})
       : 'unknown time';
     const title = saved.meta?.title || '(untitled)';
-    const banner = document.getElementById('restoreBanner');
-    banner.innerHTML = `<div class="restore-banner">
+    return `<div class="restore-banner">
       <strong>⚠ Unsaved session found</strong>
       <span>"${esc(title)}" — autosaved ${timeStr}</span>
-      <button class="rbtn rbtn-yes" onclick="restoreAutosave()">Restore</button>
-      <button class="rbtn rbtn-no" onclick="dismissAutosave()">Discard</button>
+      <button class="rbtn rbtn-yes" onclick="restoreAutosave(${i})">Restore</button>
+      <button class="rbtn rbtn-no" onclick="dismissAutosave(${i})">Discard</button>
     </div>`;
-    banner.style.display = 'block';
-  } catch(e){}
+  }).join('');
+  banner.style.display = found.length ? 'block' : 'none';
 }
 
-function restoreAutosave(){
+function restoreAutosave(i){
+  const key = savedSlots[i];
+  const loaded = readSlot(key);
+  if(!loaded){ showToast('Restore failed: that session is no longer saved'); checkAutosaveRestore(); return; }
+
+  // Keep whatever is on the page now in its own slot before replacing it
+  if(sessionHasContent(getSessionSnapshot())){
+    if(!autosaveNow()){ showToast('Not restored: use Save JSON to keep your current work first'); return; }
+    autosaveSlot = newAutosaveSlot();
+  }
+
   try {
-    const raw = localStorage.getItem(AUTOSAVE_KEY);
-    if(!raw) return;
-    const loaded = JSON.parse(raw);
-    if(loaded.meta){
-      if(loaded.meta.title)     document.getElementById('mTitle').value     = loaded.meta.title;
-      if(loaded.meta.meetingNo) document.getElementById('mMeetingNo').value = loaded.meta.meetingNo;
-      if(loaded.meta.date)      document.getElementById('mDate').value      = loaded.meta.date;
-      if(loaded.meta.time)      document.getElementById('mTime').value      = loaded.meta.time;
-      if(loaded.meta.venue)     document.getElementById('mVenue').value     = loaded.meta.venue;
-      if(loaded.meta.initials)  document.getElementById('mInitials').value  = loaded.meta.initials;
-      if(loaded.meta.docName)   document.getElementById('mDocName').value   = loaded.meta.docName;
-    }
-    if(loaded.present) { present.length=0; present.push(...loaded.present); }
-    if(loaded.absent)  { absent.length=0;  absent.push(...loaded.absent); }
-    if(loaded.cats)    { cats = JSON.parse(JSON.stringify(loaded.cats)); }
-    renderAttendees(); renderCats(); renderActions(); syncDocName();
-    document.getElementById('restoreBanner').style.display='none';
-    showToast('Session restored ✓');
-  } catch(e){ showToast('Restore failed: ' + e.message); }
+    const m = loaded.meta || {};
+    document.getElementById('mTitle').value     = m.title     || '';
+    document.getElementById('mMeetingNo').value = m.meetingNo || '';
+    document.getElementById('mDate').value      = m.date      || '';
+    document.getElementById('mTime').value      = m.time      || '';
+    document.getElementById('mVenue').value     = m.venue     || '';
+    document.getElementById('mInitials').value  = m.initials  || '';
+    syncDocName();
+    if(m.docName) document.getElementById('mDocName').value = m.docName;
+    present.length=0; present.push(...(loaded.present||[]));
+    absent.length=0;  absent.push(...(loaded.absent||[]));
+    cats = loaded.cats || [];
+    renderAttendees(); renderCats(); renderActions();
+  } catch(e){ showToast('Restore failed: ' + e.message); return; } // the saved copy stays
+
+  moveToOwnSlot(key);
+  checkAutosaveRestore();
+  showToast('Session restored ✓');
 }
 
-function dismissAutosave(){
-  try { localStorage.removeItem(AUTOSAVE_KEY); } catch(e){}
-  document.getElementById('restoreBanner').style.display='none';
+// Drops the old copy only once this page has saved its own.
+// If there is no room for both, swap them, and put the old one back if that fails.
+function moveToOwnSlot(key){
+  if(autosaveNow()){ localStorage.removeItem(key); return; }
+  const raw = localStorage.getItem(key);
+  localStorage.removeItem(key);
+  if(!autosaveNow()) localStorage.setItem(key, raw);
+}
+
+function dismissAutosave(i){
+  try { localStorage.removeItem(savedSlots[i]); } catch(e){}
+  checkAutosaveRestore();
 }
 
 // ══════════════════════════════════════════════════════════════

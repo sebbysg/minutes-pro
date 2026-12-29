@@ -11,7 +11,8 @@ A single-file meeting minutes tool, built with Claude in March and April 2026 an
 - Action Items tab that groups open items by owner, with status filters
 - AI Import: paste existing minutes and the app turns them into categories, topics and entries
 - Export to Word (.docx), generated in the browser with the bundled docx library
-- Autosave in the browser with a restore prompt, light and dark themes, and A− and A+ text size
+- Autosave in the browser: each open page saves to its own slot, and past sessions wait in a prompt until you restore or discard them
+- Light and dark themes, and A− and A+ text size
 
 ## Run it
 
