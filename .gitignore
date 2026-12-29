@@ -1,0 +1,13 @@
+# OS and editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Exported minutes and meeting data
+*.docx
+*.json
+
+# Secrets
+.env
+.env.*
