@@ -1054,14 +1054,18 @@ function rewriteSnumbers(){
 // DRAG & DROP
 // ══════════════════════════════════════════════════════════════
 let dragRowData=null;
+let dragGrip=null; // the handle the mouse went down on, if any
+document.addEventListener('mousedown',e=>{ dragGrip=e.target.closest('.td-sn,.cat-drag-handle'); },true);
 function attachDrag(){
   document.querySelectorAll('.topic-row').forEach(row=>{
     row.addEventListener('dragstart',e=>{
+      // Only from the S/N cell, so text in the row can still be selected
+      if(!dragGrip?.matches('.td-sn')){ e.preventDefault(); return; }
       dragRowData={ci:+row.dataset.ci,ti:+row.dataset.ti};
       row.classList.add('dragging');
       e.dataTransfer.effectAllowed='move';
     });
-    row.addEventListener('dragend',()=>row.classList.remove('dragging'));
+    row.addEventListener('dragend',()=>{ row.classList.remove('dragging'); dragRowData=null; });
     row.addEventListener('dragover',e=>{
       e.preventDefault();
       const rect=row.getBoundingClientRect();
@@ -1103,12 +1107,15 @@ function openMoveModal(ci,ti,ei){
 function populateMoveTopics(){
   const ci=+document.getElementById('moveCatSel').value;
   document.getElementById('moveTopicSel').innerHTML=cats[ci].topics.map((t,i)=>
-    `<option value="${i}">${esc(t.sn)} — ${esc(t.title)}</option>`).join('');
+    `<option value="${i}">${esc(t.sn)} — ${esc(t.title)}</option>`).join('')
+    || '<option value="new">New Topic (this category has none yet)</option>';
 }
 function closeMoveModal(){ document.getElementById('moveModal').style.display='none'; }
 function confirmMove(){
   const tci=+document.getElementById('moveCatSel').value;
-  const tti=+document.getElementById('moveTopicSel').value;
+  // Settle the target before taking the entry out, so a failed move can't lose it
+  if(!cats[tci].topics.length) addTopic(tci);
+  const tti=+document.getElementById('moveTopicSel').value||0;
   const {ci,ti,ei}=moveCtx;
   const [entry]=cats[ci].topics[ti].entries.splice(ei,1);
   cats[tci].topics[tti].entries.push(entry);
@@ -1746,8 +1753,9 @@ let catDragSrc = null;
 function attachCatDrag(){
   document.querySelectorAll('.cat-block[draggable]').forEach(block=>{
     block.addEventListener('dragstart', e=>{
+      if(e.target !== block) return; // a topic row inside this category is being dragged
       // Only start if the drag began on the handle
-      if(!e.target.classList.contains('cat-drag-handle')) { e.preventDefault(); return; }
+      if(!dragGrip?.matches('.cat-drag-handle')) { e.preventDefault(); return; }
       catDragSrc = +block.dataset.ci;
       block.classList.add('cat-dragging');
       e.dataTransfer.effectAllowed = 'move';
@@ -1759,6 +1767,7 @@ function attachCatDrag(){
       catDragSrc = null;
     });
     block.addEventListener('dragover', e=>{
+      if(dragRowData && !cats[+block.dataset.ci].topics.length) e.preventDefault(); // a topic can go into an empty category
       if(catDragSrc === null) return;
       e.preventDefault(); e.stopPropagation();
       document.querySelectorAll('.cat-block').forEach(b=>b.classList.remove('cat-drag-over-top','cat-drag-over-bot'));
@@ -1771,8 +1780,15 @@ function attachCatDrag(){
     block.addEventListener('drop', e=>{
       e.preventDefault(); e.stopPropagation();
       block.classList.remove('cat-drag-over-top','cat-drag-over-bot');
-      if(catDragSrc === null) return;
       const tci = +block.dataset.ci;
+      if(dragRowData && !cats[tci].topics.length){
+        const [item] = cats[dragRowData.ci].topics.splice(dragRowData.ti,1);
+        cats[tci].topics.push(item);
+        dragRowData = null;
+        rewriteSnumbers(); renderCats(); showToast('Topic moved');
+        return;
+      }
+      if(catDragSrc === null) return;
       if(catDragSrc === tci) return;
       const rect = block.getBoundingClientRect();
       const before = e.clientY < rect.top+rect.height/2;
