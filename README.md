@@ -10,6 +10,8 @@ A single-file meeting minutes tool, built with Claude in March and April 2026 an
 - Status (Open, In Progress, KIV, Closed) and owner on each entry, proposed dates with overdue and upcoming highlights, and per-row history you can hide
 - Action Items tab that groups open items by owner, with status filters
 - AI Import: paste existing minutes and the app turns them into categories, topics and entries
+- New Meeting carries the current one forward: open items stay, closed ones are hidden, and the date and meeting number move on
+- Save JSON and Load JSON: a loaded file opens in place of the current meeting, or merges into it with topics matched by title
 - Export to Word (.docx), generated in the browser with the bundled docx library
 - Autosave in the browser: each open page saves to its own slot, and past sessions wait in a prompt until you restore or discard them
 - Light and dark themes, and A− and A+ text size

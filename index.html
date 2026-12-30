@@ -238,6 +238,12 @@ input.hidden-date-input{position:absolute;opacity:0;width:0;height:0;pointer-eve
 .import-status.error{background:var(--red-bg);color:var(--red);border:1px solid var(--red)}
 .import-preview{background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);padding:10px;font-size:calc(var(--fs) - 2px);max-height:220px;overflow-y:auto;margin-bottom:10px;line-height:1.6;white-space:pre-wrap}
 
+/* ── CHOICE DIALOG ── */
+.choice-dialog{margin:auto}
+.choice-dialog::backdrop{background:rgba(0,0,0,.5)}
+.choice-dialog p{white-space:pre-line;line-height:1.6;margin-bottom:12px}
+.choice-dialog .modal-btns{flex-wrap:wrap}
+
 /* ── EDIT INLINE MODALS ── */
 .mini-modal{position:fixed;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow-lg);padding:10px;z-index:300;min-width:160px}
 .mini-modal label{font-size:calc(var(--fs) - 3px);font-weight:700;text-transform:uppercase;color:var(--text3);display:block;margin-bottom:4px}
@@ -320,6 +326,7 @@ input.hidden-date-input{position:absolute;opacity:0;width:0;height:0;pointer-eve
     </div>
     <button class="btn theme-icon-btn" id="themeBtn" onclick="toggleTheme()" title="Toggle light/dark">🌙</button>
     <span class="autosave-indicator" id="autosaveInd"></span>
+    <button class="btn" onclick="startNewMeeting()">📅 New Meeting</button>
     <button class="btn btn-orange" onclick="openImportModal()">🤖 AI Import</button>
     <button class="btn btn-green" onclick="exportDocx()">⬇ Export DOCX</button>
     <button class="btn" style="background:#2a6040;color:#fff;border-color:#2a6040" onclick="saveSession()">💾 Save JSON</button>
@@ -441,6 +448,13 @@ input.hidden-date-input{position:absolute;opacity:0;width:0;height:0;pointer-eve
     </div>
   </div>
 </div>
+
+<!-- CHOICE DIALOG (filled in by askChoice) -->
+<dialog class="modal choice-dialog" id="choiceDialog" aria-labelledby="choiceTitle" aria-describedby="choiceText">
+  <h3 id="choiceTitle"></h3>
+  <p id="choiceText"></p>
+  <div class="modal-btns" id="choiceBtns"></div>
+</dialog>
 
 <!-- INLINE MINI MODAL -->
 <div class="mini-modal" id="miniModal" style="display:none">
@@ -1325,52 +1339,114 @@ function saveSession(){
   showToast('Session saved as ' + fn);
 }
 
-function loadSessionFile(event){
-  const file = event.target.files[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = e => {
-    try {
-      const loaded = JSON.parse(e.target.result);
-      mergeSession(loaded);
-      // Update meta fields
-      if (loaded.meta) {
-        if (loaded.meta.title)     document.getElementById('mTitle').value     = loaded.meta.title;
-        if (loaded.meta.meetingNo) document.getElementById('mMeetingNo').value = loaded.meta.meetingNo;
-        if (loaded.meta.date)      document.getElementById('mDate').value      = loaded.meta.date;
-        if (loaded.meta.time)      document.getElementById('mTime').value      = loaded.meta.time;
-        if (loaded.meta.venue)     document.getElementById('mVenue').value     = loaded.meta.venue;
-        if (loaded.meta.initials)  document.getElementById('mInitials').value  = loaded.meta.initials;
-        if (loaded.meta.docName)   document.getElementById('mDocName').value   = loaded.meta.docName;
-      }
-      renderAttendees();
-      renderCats();
-      renderActions();
-      showToast('Session loaded — all history preserved ✓');
-    } catch(err) {
-      showToast('Failed to load session: ' + err.message);
-    }
-    event.target.value = '';
+// Shows a dialog and resolves to the chosen button's value, or '' for Cancel or Escape
+function askChoice(title, text, buttons){
+  const dlg = document.getElementById('choiceDialog');
+  document.getElementById('choiceTitle').textContent = title;
+  document.getElementById('choiceText').textContent = text;
+  const box = document.getElementById('choiceBtns');
+  box.replaceChildren(...[{label:'Cancel', value:''}, ...buttons].map(b=>{
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = b.primary ? 'btn btn-primary' : 'btn';
+    el.textContent = b.label;
+    el.autofocus = !!b.primary;
+    el.onclick = () => dlg.close(b.value);
+    return el;
+  }));
+  dlg.returnValue = '';
+  return new Promise(resolve=>{
+    dlg.addEventListener('close', ()=>resolve(dlg.returnValue), {once:true});
+    dlg.showModal();
+  });
+}
+
+// Checks a loaded session and fills in anything missing, so the rest of the app can rely on its shape
+function normaliseSession(d){
+  if(!d || typeof d !== 'object' || !Array.isArray(d.cats)) throw new Error('this is not a Minutes Pro file');
+  const list = x => Array.isArray(x) ? x : [];
+  const text = x => x == null ? '' : String(x);
+  return {
+    meta: d.meta || {},
+    present: list(d.present).map(text),
+    absent: list(d.absent).map(text),
+    cats: d.cats.map(c=>({
+      ...c, title: text(c.title) || 'Untitled',
+      topics: list(c.topics).map(t=>({
+        ...t, sn: text(t.sn), title: text(t.title) || 'Untitled', proposedDate: text(t.proposedDate),
+        entries: list(t.entries).map(e=>({
+          ...e, date: text(e.date), text: text(e.text), owner: text(e.owner),
+          status: STATUS_LABELS[e.status] ? e.status : 'open'
+        }))
+      }))
+    }))
   };
-  reader.readAsText(file);
+}
+
+// Puts a session on the page in place of whatever is there
+function showSession(d){
+  const m = d.meta || {};
+  document.getElementById('mTitle').value     = m.title     || '';
+  document.getElementById('mMeetingNo').value = m.meetingNo || '';
+  document.getElementById('mDate').value      = m.date      || '';
+  document.getElementById('mTime').value      = m.time      || '';
+  document.getElementById('mVenue').value     = m.venue     || '';
+  document.getElementById('mInitials').value  = m.initials  || '';
+  syncDocName();
+  if(m.docName) document.getElementById('mDocName').value = m.docName;
+  present.length=0; present.push(...(d.present||[]));
+  absent.length=0;  absent.push(...(d.absent||[]));
+  cats = d.cats || [];
+  renderAttendees(); renderCats(); renderActions();
+}
+
+async function loadSessionFile(event){
+  const input = event.target;
+  const file = input.files[0];
+  if (!file) return;
+  let loaded;
+  try {
+    loaded = normaliseSession(JSON.parse(await file.text()));
+  } catch(err) {
+    showToast('Failed to load session: ' + err.message);
+    return;
+  } finally {
+    input.value = ''; // so the same file can be picked again
+  }
+
+  let choice = 'open';
+  if(sessionHasContent(getSessionSnapshot())){
+    choice = await askChoice(`Open ${file.name}?`,
+      'Open it: the file takes the place of what is on the page.\n' +
+      'Merge it: topics and entries from the file are added to this meeting. Where both have the same entry, the file\'s status and owner are used.\n' +
+      'Either way, what is on the page now stays in the list at the top until you discard it.',
+      [{label:'Merge it', value:'merge'}, {label:'Open it', value:'open', primary:true}]);
+    if(!choice || !keepCurrentWork()) return;
+  }
+
+  if(choice === 'merge'){
+    mergeSession(loaded);
+    renderCats(); renderActions();
+  } else {
+    showSession(loaded);
+  }
+  autosaveNow();
+  checkAutosaveRestore();
+  showToast(choice === 'merge' ? 'File merged into this meeting ✓' : 'File opened ✓');
 }
 
 function mergeSession(incoming){
-  // ADDITIVE merge — never drops existing entries
-  // Update attendance
-  if (incoming.present) present.length = 0, present.push(...incoming.present);
-  if (incoming.absent)  absent.length  = 0, absent.push(...incoming.absent);
-
-  if (!incoming.cats) return;
+  // ADDITIVE merge — never drops existing entries.
+  // Topics are matched by title, because their numbers change whenever something is moved or deleted.
+  const same = (a,b) => a.trim().toLowerCase() === b.trim().toLowerCase();
   incoming.cats.forEach(inCat => {
-    let existCat = cats.find(c => c.title === inCat.title);
+    const existCat = cats.find(c => same(c.title, inCat.title));
     if (!existCat) {
       cats.push(inCat);
       return;
     }
-    // Merge topics by sn
     inCat.topics.forEach(inTopic => {
-      let existTopic = existCat.topics.find(t => t.sn === inTopic.sn);
+      const existTopic = existCat.topics.find(t => same(t.title, inTopic.title));
       if (!existTopic) {
         existCat.topics.push(inTopic);
         return;
@@ -1381,23 +1457,58 @@ function mergeSession(incoming){
       if (inTopic.proposedDate) existTopic.proposedDate = inTopic.proposedDate;
       // Merge entries — additive, no duplicates (match by date+text)
       inTopic.entries.forEach(inEn => {
-        const exists = existTopic.entries.some(e =>
-          e.date === inEn.date && e.text === inEn.text
-        );
-        if (!exists) existTopic.entries.push(inEn);
-        else {
-          // Update status/owner/hidden on existing entry from incoming
-          const ex = existTopic.entries.find(e => e.date === inEn.date && e.text === inEn.text);
-          if (ex) {
-            ex.status = inEn.status;
-            ex.owner  = inEn.owner;
-            ex.hidden = inEn.hidden;
-          }
-        }
+        const ex = existTopic.entries.find(e => e.date === inEn.date && e.text === inEn.text);
+        if (!ex) { existTopic.entries.push(inEn); return; }
+        ex.status = inEn.status;
+        ex.owner  = inEn.owner;
+        ex.hidden = inEn.hidden;
       });
     });
   });
   rewriteSnumbers();
+}
+
+// ══════════════════════════════════════════════════════════════
+// START NEW MEETING
+// Carries this meeting forward: open items stay, closed ones are hidden, nothing is deleted.
+// ══════════════════════════════════════════════════════════════
+function nextMeetingNo(no){
+  // Adds one to the last number, so MM92 becomes MM93 and 009 becomes 010
+  return no.replace(/\d+(?=\D*$)/, n => String(+n + 1).padStart(n.length, '0'));
+}
+
+async function startNewMeeting(){
+  if(!cats.length){ showToast('There is no meeting on the page to carry forward'); return; }
+
+  const toHide = cats.flatMap(c => c.topics.flatMap(t => t.entries)).filter(e => !e.hidden && e.status === 'closed');
+  // A topic is finished when everything still showing in it is closed
+  const finished = cats.flatMap(c => c.topics).filter(t => {
+    const showing = t.entries.filter(e => !e.hidden);
+    return !t.hidden && showing.length && showing.every(e => e.status === 'closed');
+  });
+  const no = document.getElementById('mMeetingNo').value;
+  const newNo = nextMeetingNo(no);
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
+  const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+  const ok = await askChoice('Start a new meeting?',
+    `The date becomes ${formatDateDisplay(today)}${newNo !== no ? `, and the meeting number becomes ${newNo}` : ''}.\n` +
+    `${count(toHide.length,'closed entry','closed entries')} and ${count(finished.length,'finished topic','finished topics')} will be hidden, not deleted. Open items stay.\n` +
+    'This meeting stays in the list at the top until you discard it. For a file of your own, press Cancel and use Save JSON first.',
+    [{label:'Start new meeting', value:'yes', primary:true}]);
+  if(!ok || !keepCurrentWork()) return;
+
+  toHide.forEach(e => { e.hidden = true; });
+  finished.forEach(t => { t.hidden = true; });
+  cats.forEach(c => { c.showHidden = false; c.topics.forEach(t => { t.histExpanded = false; }); });
+  document.getElementById('mDate').value = today;
+  document.getElementById('mMeetingNo').value = newNo;
+  syncDocName();
+  renderCats(); renderActions();
+  autosaveNow();
+  checkAutosaveRestore();
+  showToast('New meeting started. Check who is present.');
 }
 
 async function exportDocx(){
@@ -1688,9 +1799,10 @@ function checkAutosaveRestore(){
       ? savedAt.toLocaleDateString('en-GB',{day:'numeric',month:'short'}) + ' at ' +
         savedAt.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})
       : 'unknown time';
-    const title = saved.meta?.title || '(untitled)';
+    const no = saved.meta?.meetingNo;
+    const title = (saved.meta?.title || '(untitled)') + (no ? ` (${no})` : '');
     return `<div class="restore-banner">
-      <strong>⚠ Unsaved session found</strong>
+      <strong>Earlier session kept</strong>
       <span>"${esc(title)}" — autosaved ${timeStr}</span>
       <button class="rbtn rbtn-yes" onclick="restoreAutosave(${i})">Restore</button>
       <button class="rbtn rbtn-no" onclick="dismissAutosave(${i})">Discard</button>
@@ -1699,33 +1811,27 @@ function checkAutosaveRestore(){
   banner.style.display = found.length ? 'block' : 'none';
 }
 
+// Keeps whatever is on the page in its own slot, before something else takes its place.
+// Returns false, with a message, when that isn't possible.
+function keepCurrentWork(){
+  if([...document.querySelectorAll('.add-entry-input')].some(el => el.value.trim())){
+    showToast('Press + Add on the point you are typing first, or clear it');
+    return false;
+  }
+  if(!sessionHasContent(getSessionSnapshot())) return true;
+  if(!autosaveNow()){ showToast('Stopped: use Save JSON to keep your current work first'); return false; }
+  autosaveSlot = newAutosaveSlot();
+  return true;
+}
+
 function restoreAutosave(i){
   const key = savedSlots[i];
-  const loaded = readSlot(key);
+  let loaded = readSlot(key);
   if(!loaded){ showToast('Restore failed: that session is no longer saved'); checkAutosaveRestore(); return; }
-
-  // Keep whatever is on the page now in its own slot before replacing it
-  if(sessionHasContent(getSessionSnapshot())){
-    if(!autosaveNow()){ showToast('Not restored: use Save JSON to keep your current work first'); return; }
-    autosaveSlot = newAutosaveSlot();
-  }
-
-  try {
-    const m = loaded.meta || {};
-    document.getElementById('mTitle').value     = m.title     || '';
-    document.getElementById('mMeetingNo').value = m.meetingNo || '';
-    document.getElementById('mDate').value      = m.date      || '';
-    document.getElementById('mTime').value      = m.time      || '';
-    document.getElementById('mVenue').value     = m.venue     || '';
-    document.getElementById('mInitials').value  = m.initials  || '';
-    syncDocName();
-    if(m.docName) document.getElementById('mDocName').value = m.docName;
-    present.length=0; present.push(...(loaded.present||[]));
-    absent.length=0;  absent.push(...(loaded.absent||[]));
-    cats = loaded.cats || [];
-    renderAttendees(); renderCats(); renderActions();
-  } catch(e){ showToast('Restore failed: ' + e.message); return; } // the saved copy stays
-
+  try { loaded = normaliseSession({...loaded, cats: loaded.cats || []}); }
+  catch(e){ showToast('Restore failed: ' + e.message); return; } // the saved copy stays
+  if(!keepCurrentWork()) return;
+  showSession(loaded);
   moveToOwnSlot(key);
   checkAutosaveRestore();
   showToast('Session restored ✓');
