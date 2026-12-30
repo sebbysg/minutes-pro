@@ -9,7 +9,7 @@ A single-file meeting minutes tool, built with Claude in March and April 2026 an
 - Minutes organised as categories, topics and dated discussion entries
 - Status (Open, In Progress, KIV, Closed) and owner on each entry, proposed dates with overdue and upcoming highlights, and per-row history you can hide
 - Action Items tab that groups open items by owner, with status filters
-- AI Import: paste existing minutes and the app turns them into categories, topics and entries
+- AI Import: paste existing minutes and Claude sorts them into categories, topics and entries for you to check before anything is added. It needs your own Claude API key
 - New Meeting carries the current one forward: open items stay, closed ones are hidden, and the date and meeting number move on
 - Save JSON and Load JSON: a loaded file opens in place of the current meeting, or merges into it with topics matched by title
 - Export to Word (.docx), generated in the browser with the bundled docx library
@@ -22,6 +22,8 @@ Open `index.html` in a browser. Everything except AI Import works offline.
 
 ## Notes
 
-- AI Import calls the Anthropic API from the page with no API key, which only works inside a Claude artifact. To use it elsewhere you'd need a small backend that holds the key, since a key in the page would be visible to anyone who opens it.
-- The docx library is inlined after the app's own script (from line 1758), which is why the file is about 950 KB.
+- AI Import sends the pasted minutes straight from your browser to the Claude API, using a key you type in. The key is never part of the page's code, Save JSON, autosave or exports. It is forgotten when the page closes, unless you tick "Remember the key in this browser", which keeps it unencrypted in that browser's storage. Don't tick it on a shared computer.
+- Each import is charged to the key's own account. Some organisations' keys are blocked from browser use and won't work here. For a shared or public version where users don't bring a key, use a small backend that holds it.
+- The model is set by `IMPORT_MODEL` in `index.html`. Change it there when that model is retired.
+- The docx library is inlined after the app's own script, which is why the file is about 950 KB.
 - This copy holds no meeting content or attendee names. Two references to the former client in the export filename defaults, and two example dates in the AI prompt, were replaced with neutral ones. Don't commit exported minutes or autosave data here.
